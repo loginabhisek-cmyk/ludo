@@ -17,6 +17,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const PORT = Number(process.env.PORT) || 5000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || '*';
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
 const app = express();
 app.use(compression());
@@ -36,6 +37,22 @@ const io = new SocketIOServer(server, {
 const roomManager = new RoomManager(io);
 roomManager.bindSocketHandlers();
 
+let initPromise = null;
+function ensureInitialized() {
+  if (!initPromise) {
+    initPromise = (async () => {
+      await connectDB();
+      await roomManager.hydrateFromDb();
+    })();
+  }
+  return initPromise;
+}
+
+app.use(async (_req, _res, next) => {
+  await ensureInitialized();
+  next();
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
@@ -47,9 +64,9 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/rooms', createRoomsRouter(roomManager));
 app.use('/api/stats', createStatsRouter());
 
-// Serve built React frontend in production with aggressive caching for hashed assets
+// Serve built React frontend in standalone production mode (skip on Vercel where client is its own service)
 const clientDist = path.resolve(__dirname, '../../client/dist');
-if (fs.existsSync(clientDist)) {
+if (!IS_VERCEL && fs.existsSync(clientDist)) {
   app.use(
     '/assets',
     express.static(path.join(clientDist, 'assets'), {
@@ -70,20 +87,21 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-async function boot() {
-  await connectDB();
-  await roomManager.hydrateFromDb();
-  server.listen(PORT, () => {
-    console.log(`[Server] Ludo Arena listening on http://localhost:${PORT}`);
+if (!IS_VERCEL) {
+  ensureInitialized().then(() => {
+    server.listen(PORT, () => {
+      console.log(`[Server] Ludo Royale listening on http://localhost:${PORT}`);
+    });
   });
+
+  const shutdown = () => {
+    roomManager.shutdown();
+    server.close(() => process.exit(0));
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
-boot();
-
-function shutdown() {
-  roomManager.shutdown();
-  server.close(() => process.exit(0));
-}
-
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+export { app, server };
+export default server;
