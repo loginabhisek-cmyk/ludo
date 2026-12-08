@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoom, fetchPublicRooms, fetchStats, lookupRoom } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { COLOR_THEMES } from '../lib/ludoBoard';
 import { sfx } from '../lib/sound';
+
+const PASS_COLORS = {
+  2: ['red', 'yellow'],
+  3: ['red', 'green', 'yellow'],
+  4: ['red', 'green', 'yellow', 'blue'],
+};
 
 function extractCode(input) {
   const trimmed = input.trim();
@@ -11,8 +17,27 @@ function extractCode(input) {
   return trimmed.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
-export default function HomePage({ identity, onUpdateName, onNavigate }) {
+export default function HomePage({
+  identity,
+  onUpdateName,
+  onNavigate,
+  onStartPassPlay,
+}) {
   const [nameInput, setNameInput] = useState(identity.playerName || '');
+  const [nameErr, setNameErr] = useState('');
+  const [shakeName, setShakeName] = useState(false);
+  const nameInputRef = useRef(null);
+
+  // Pass & Play setup
+  const [passCount, setPassCount] = useState(2);
+  const [passSeats, setPassSeats] = useState([
+    { name: identity.playerName || '', isBot: false },
+    { name: 'Player 2', isBot: false },
+    { name: 'Player 3', isBot: false },
+    { name: 'Player 4', isBot: false },
+  ]);
+
+  // Create Room state
   const [roomName, setRoomName] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
   const [maxPlayers, setMaxPlayers] = useState(4);
@@ -20,6 +45,7 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState('');
 
+  // Join by Code state
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
   const [joinErr, setJoinErr] = useState('');
@@ -65,19 +91,49 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
     };
   }, []);
 
-  function ensureName() {
-    const clean = nameInput.trim().slice(0, 24) || `Player-${identity.playerId.slice(0, 4)}`;
+  function requireValidName() {
+    const clean = nameInput.trim().slice(0, 24);
+    if (!clean) {
+      setNameErr('Please enter your name first before playing, creating, or joining a room.');
+      setShakeName(true);
+      setTimeout(() => setShakeName(false), 450);
+      nameInputRef.current?.focus();
+      nameInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return null;
+    }
+    setNameErr('');
     onUpdateName(clean);
     return clean;
+  }
+
+  function handleStartPassPlay(e) {
+    e.preventDefault();
+    sfx.uiClick();
+    const playerOneName = requireValidName();
+    if (!playerOneName) return;
+
+    const palette = PASS_COLORS[passCount] || PASS_COLORS[4];
+    const seats = Array.from({ length: passCount }).map((_, idx) => ({
+      name:
+        idx === 0
+          ? playerOneName
+          : passSeats[idx].name.trim().slice(0, 24) || `Player ${idx + 1}`,
+      color: palette[idx],
+      isBot: idx === 0 ? false : passSeats[idx].isBot,
+    }));
+
+    onStartPassPlay({ seats });
   }
 
   async function handleCreateRoom(e) {
     e.preventDefault();
     sfx.uiClick();
     setCreateErr('');
+    const hostName = requireValidName();
+    if (!hostName) return;
+
     setCreating(true);
     try {
-      const hostName = ensureName();
       const res = await createRoom({
         name: roomName.trim() || `${hostName}'s Table`,
         isPrivate,
@@ -98,6 +154,9 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
     e.preventDefault();
     sfx.uiClick();
     setJoinErr('');
+    const playerName = requireValidName();
+    if (!playerName) return;
+
     const code = extractCode(joinCode);
     if (!code) {
       setJoinErr('Please enter a room code or paste an invite link.');
@@ -105,7 +164,6 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
     }
     setJoining(true);
     try {
-      ensureName();
       await lookupRoom(code);
       onNavigate(`/room/${code}`);
     } catch (err) {
@@ -117,7 +175,8 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
 
   function handleJoinPublic(code) {
     sfx.uiClick();
-    ensureName();
+    const playerName = requireValidName();
+    if (!playerName) return;
     onNavigate(`/room/${code}`);
   }
 
@@ -131,56 +190,151 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
     }
   }
 
+  const hasName = nameInput.trim().length > 0;
+  const activePassColors = PASS_COLORS[passCount] || PASS_COLORS[4];
+
   return (
     <main className="home-layout">
-      <section className="hero-strip card royal-card">
+      {/* 1. MANDATORY PLAYER NAME GATE */}
+      <section className={`hero-strip card royal-card ${shakeName ? 'is-shaking' : ''}`}>
         <div className="hero-copy">
           <div className="hero-title-row">
             <span className="hero-crown" aria-hidden="true">👑</span>
             <div>
-              <div className="badge badge-gold">Online Multiplayer Ludo</div>
-              <h1>Play Ludo with Friends &amp; the World</h1>
+              <div className="badge badge-gold">Ludo Royale</div>
+              <h1>Enter Your Name to Play</h1>
             </div>
           </div>
           <p>
-            Jump into a live global table in one click, or host a private room and invite
-            friends with a simple code or link.
+            Pick your display name first — then start a local Pass &amp; Play match, create an
+            online room, or join with a code.
           </p>
         </div>
 
-        <div className="identity-box">
-          <label htmlFor="player-nickname">Your Nickname</label>
+        <div className={`identity-box ${nameErr ? 'has-error' : ''}`}>
+          <div className="identity-label-row">
+            <label htmlFor="player-nickname">Your Name (Required) *</label>
+            {hasName && <span className="ready-tag">✓ Ready</span>}
+          </div>
           <div className="name-input-wrap">
             <span className="name-avatar">
-              {(nameInput.trim() || 'P').slice(0, 1).toUpperCase()}
+              {(nameInput.trim() || '?').slice(0, 1).toUpperCase()}
             </span>
             <input
+              ref={nameInputRef}
               id="player-nickname"
               type="text"
               maxLength={24}
-              placeholder="Enter your name..."
+              placeholder="Enter your name to unlock rooms..."
               value={nameInput}
               onChange={(e) => {
                 setNameInput(e.target.value);
-                onUpdateName(e.target.value);
+                onUpdateName(e.target.value.trim());
+                if (e.target.value.trim()) setNameErr('');
               }}
             />
           </div>
+          {nameErr && <div className="err-inline">{nameErr}</div>}
         </div>
       </section>
 
+      {/* 2. PASS & PLAY (FIRST MODE AT THE TOP) */}
+      <form className="card royal-card panel pass-play-card" onSubmit={handleStartPassPlay}>
+        <div className="pass-header">
+          <div className="panel-head-icon">
+            <span className="mode-icon">📱</span>
+            <div>
+              <h2>Pass &amp; Play</h2>
+              <p className="panel-sub">
+                Play together on one device — pass turns with friends or add bots
+              </p>
+            </div>
+          </div>
+
+          <div className="pass-count-pills" role="group" aria-label="Player count">
+            {[2, 3, 4].map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                className={`seg-btn ${passCount === cnt ? 'active' : ''}`}
+                onClick={() => {
+                  sfx.uiClick();
+                  setPassCount(cnt);
+                }}
+              >
+                {cnt}P
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pass-seats-grid">
+          {Array.from({ length: passCount }).map((_, idx) => {
+            const color = activePassColors[idx];
+            const theme = COLOR_THEMES[color];
+            const isFirst = idx === 0;
+            return (
+              <div
+                key={color}
+                className="pass-seat-row"
+                style={{ '--seat-color': theme.hex }}
+              >
+                <span className="pass-pawn-dot" style={{ background: theme.hex }} />
+                <input
+                  type="text"
+                  maxLength={24}
+                  disabled={isFirst}
+                  placeholder={isFirst ? 'Enter your name above' : `Player ${idx + 1}`}
+                  value={isFirst ? nameInput : passSeats[idx].name}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPassSeats((prev) =>
+                      prev.map((s, sIdx) => (sIdx === idx ? { ...s, name: val } : s))
+                    );
+                  }}
+                />
+                {!isFirst ? (
+                  <button
+                    type="button"
+                    className={`bot-toggle ${passSeats[idx].isBot ? 'is-bot' : ''}`}
+                    onClick={() => {
+                      sfx.uiClick();
+                      setPassSeats((prev) =>
+                        prev.map((s, sIdx) =>
+                          sIdx === idx ? { ...s, isBot: !s.isBot } : s
+                        )
+                      );
+                    }}
+                    title="Toggle Human or Bot"
+                  >
+                    {passSeats[idx].isBot ? '🤖 Bot' : '👤 Human'}
+                  </button>
+                ) : (
+                  <span className="pill pill-you">You</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <button type="submit" className="btn btn-gold btn-full btn-lg">
+          🎲 Start Pass &amp; Play
+        </button>
+      </form>
+
+      {/* 3. BELOW PASS & PLAY: CREATE ROOM & ENTER CODE */}
       <section className="action-grid">
         <form className="card royal-card panel" onSubmit={handleCreateRoom}>
           <div className="panel-head-icon">
-            <span className="mode-icon">🎲</span>
+            <span className="mode-icon">🏰</span>
             <div>
-              <h2>Create a Room</h2>
-              <p className="panel-sub">Host a new 2, 3, or 4 player match</p>
+              <h2>Create Room</h2>
+              <p className="panel-sub">Host a global public table or a private room</p>
             </div>
           </div>
 
           <div className="field">
-            <label htmlFor="room-name">Table Name</label>
+            <label htmlFor="room-name">Table Name (optional)</label>
             <input
               id="room-name"
               type="text"
@@ -192,7 +346,7 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
           </div>
 
           <div className="field">
-            <label>Who Can Join?</label>
+            <label>Room Privacy</label>
             <div className="seg-group">
               <button
                 type="button"
@@ -250,10 +404,10 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
 
           <button type="submit" className="btn btn-gold btn-full" disabled={creating}>
             {creating
-              ? 'Setting Up Table...'
+              ? 'Creating Table...'
               : isPrivate
-              ? '🔒 Create Private Table'
-              : '🌐 Create Public Table'}
+              ? '🔒 Create Private Room'
+              : '🌐 Create Public Room'}
           </button>
         </form>
 
@@ -261,9 +415,9 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
           <div className="panel-head-icon">
             <span className="mode-icon">🎟️</span>
             <div>
-              <h2>Join with Code or Link</h2>
+              <h2>Enter Room Code</h2>
               <p className="panel-sub">
-                Private tables stay hidden — enter a friend&apos;s code or invite URL
+                Join a private room using a code or invite URL
               </p>
             </div>
           </div>
@@ -282,7 +436,7 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
           {joinErr && <div className="err-banner">{joinErr}</div>}
 
           <button type="submit" className="btn btn-secondary btn-full" disabled={joining}>
-            {joining ? 'Finding Table...' : 'Enter Private Table'}
+            {joining ? 'Finding Table...' : 'Join Room'}
           </button>
 
           <div className="quick-play-box">
@@ -306,10 +460,11 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
         </form>
       </section>
 
+      {/* 4. GLOBAL PUBLIC ROOMS */}
       <section className="card royal-card panel">
         <div className="lobby-head">
           <div>
-            <h2>🌍 Global Public Tables</h2>
+            <h2>🌍 Global Public Rooms</h2>
             <span className="hint-text">Updated live • Private rooms never appear here</span>
           </div>
           <span className="live-dot">● LIVE</span>
@@ -319,8 +474,7 @@ export default function HomePage({ identity, onUpdateName, onNavigate }) {
           <div className="empty-state">Looking for open tables...</div>
         ) : publicRooms.length === 0 ? (
           <div className="empty-state">
-            No public tables open right now. Hit <strong>Create Public Table</strong> above to
-            start one!
+            No public tables open right now. Create a Public Room above to start one!
           </div>
         ) : (
           <div className="room-list">

@@ -76,6 +76,19 @@ test('room full and mid-game join rejections + reconnect support', async () => {
 
     manager.startMatch(room.code, 'h1');
     assert.equal(room.status, 'playing');
+
+    // Leaving mid-session emits "<name> left." notice
+    const notices = [];
+    manager.setIo({
+      to: () => ({
+        emit: (ev, payload) => {
+          if (ev === 'room:notice') notices.push(payload);
+        },
+      }),
+    });
+    manager.leaveRoom(room.code, 'p2');
+    assert.equal(room.gameState.lastAction, 'Guest left.');
+    assert.equal(notices.some((n) => n.message === 'Guest left.'), true);
   } finally {
     manager.shutdown();
   }

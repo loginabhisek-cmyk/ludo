@@ -404,6 +404,7 @@ export class RoomManager {
     if (!player) return room;
 
     if (room.status === 'waiting') {
+      const originalName = player.name;
       room.players = room.players.filter((p) => p.playerId !== playerId);
       const remainingHumans = room.players.filter((p) => !p.isBot);
       if (remainingHumans.length === 0) {
@@ -418,19 +419,21 @@ export class RoomManager {
         remainingHumans[0].ready = true;
         room.hostId = remainingHumans[0].playerId;
       }
-      room.gameState.lastAction = `${player.name} left the table.`;
+      room.gameState.lastAction = `${originalName} left.`;
       this.persistRoom(room);
+      this.broadcastNotice(room.code, `${originalName} left.`);
       this.broadcastRoom(room);
       this.broadcastLobbyIfPublic(room);
       return room;
     }
 
-    // Active or finished match: convert departing human into bot so remaining players can finish
+    // Active match: notify table that player left and let bot take over
     if (room.status === 'playing' && !player.isBot) {
+      const originalName = player.name;
       player.isBot = true;
       player.connected = true;
-      player.name = `${player.name} (Bot)`;
-      room.gameState.lastAction = `${player.name} took over after player left.`;
+      player.name = `${originalName} (Bot)`;
+      room.gameState.lastAction = `${originalName} left.`;
 
       const remainingHumans = room.players.filter((p) => !p.isBot && p.connected);
       if (remainingHumans.length === 0) {
@@ -439,6 +442,7 @@ export class RoomManager {
         this.scheduleTurnAutomation(normalized);
       }
       this.persistRoom(room);
+      this.broadcastNotice(room.code, `${originalName} left.`);
       this.broadcastRoom(room);
     }
 
@@ -453,6 +457,10 @@ export class RoomManager {
     if (!player || player.isBot) return;
 
     player.connected = false;
+    if (room.status === 'playing') {
+      room.gameState.lastAction = `${player.name} left.`;
+      this.broadcastNotice(room.code, `${player.name} left.`);
+    }
     this.persistRoom(room);
     this.broadcastRoom(room);
     this.broadcastLobbyIfPublic(room);
@@ -631,6 +639,15 @@ export class RoomManager {
   broadcastRoom(room) {
     if (!this.io) return;
     this.io.to(roomChannel(room.code)).emit('room:state', this.serializeRoomForClient(room));
+  }
+
+  broadcastNotice(code, message) {
+    if (!this.io) return;
+    this.io.to(roomChannel(code)).emit('room:notice', {
+      id: crypto.randomUUID().slice(0, 8),
+      message,
+      ts: Date.now(),
+    });
   }
 
   broadcastLobby() {

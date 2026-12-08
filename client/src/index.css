@@ -1470,3 +1470,149 @@ select:focus {
     max-width: 85px;
   }
 }
+
+
+/* MANDATORY NAME GATE & PASS & PLAY */
+.identity-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ready-tag {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.identity-box.has-error input[type='text'] {
+  border-color: #f87171;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
+.err-inline {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #fecaca;
+}
+
+.is-shaking {
+  animation: shakeBox 0.38s ease;
+}
+
+@keyframes shakeBox {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.pass-play-card {
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.pass-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pass-count-pills {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.pass-count-pills .seg-btn {
+  min-width: 52px;
+  padding: 8px 12px;
+}
+
+.pass-seats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.pass-seat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(9, 16, 43, 0.72);
+  border: 1px solid var(--border-soft);
+}
+
+.pass-pawn-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  flex-shrink: 0;
+}
+
+.pass-seat-row input[type='text'] {
+  padding: 7px 10px;
+  font-size: 0.9rem;
+}
+
+.pass-seat-row input[type='text']:disabled {
+  opacity: 0.82;
+  cursor: default;
+}
+
+.bot-toggle {
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bot-toggle.is-bot {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+/* MID-SESSION PLAYER LEFT TOAST */
+.notice-toast {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1.5px solid rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+  font-weight: 700;
+  font-size: 0.92rem;
+  text-align: center;
+  animation: fadeSlideDown 0.22s ease-out;
+}
+
+@keyframes fadeSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 920px) {
+  .pass-seats-grid {
+    grid-template-columns: 1fr;
+  }
+}

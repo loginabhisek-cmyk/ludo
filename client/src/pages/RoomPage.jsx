@@ -25,6 +25,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
   const [overrideTokens, setOverrideTokens] = useState(null);
   const [hoppingKey, setHoppingKey] = useState(null);
   const [fxBurst, setFxBurst] = useState(null);
+  const [noticeToast, setNoticeToast] = useState('');
 
   const joinAttempted = useRef(false);
   const animTimersRef = useRef([]);
@@ -42,12 +43,16 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
   }
 
   async function joinRoomNow(playerNameToUse) {
+    const cleanName = String(playerNameToUse || '').trim().slice(0, 24);
+    if (!cleanName) {
+      setError('Please enter your name before entering the room.');
+      setNeedsName(true);
+      setLoading(false);
+      return;
+    }
     setError('');
     setLoading(true);
     try {
-      const cleanName =
-        playerNameToUse.trim().slice(0, 24) ||
-        `Player-${identity.playerId.slice(0, 4)}`;
       onUpdateName(cleanName);
       const res = await emitWithAck('room:join', {
         code: normalizedCode,
@@ -71,12 +76,13 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
       .then((data) => {
         if (!mounted) return;
         setPreview(data.room);
-        const alreadySeated = data.room.players?.some(
+        const seatedPlayer = data.room.players?.find(
           (p) => p.playerId === identity.playerId
         );
-        if (identity.playerName || alreadySeated) {
+        const resolvedName = (identity.playerName || seatedPlayer?.name || '').trim();
+        if (resolvedName) {
           joinAttempted.current = true;
-          joinRoomNow(identity.playerName || 'Player');
+          joinRoomNow(resolvedName);
         } else {
           setNeedsName(true);
           setLoading(false);
@@ -206,6 +212,22 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
       setChatMessages((prev) => [...prev.slice(-49), msg]);
     };
 
+    const onNotice = (notice) => {
+      if (!notice?.message) return;
+      setNoticeToast(notice.message);
+      setChatMessages((prev) => [
+        ...prev.slice(-49),
+        {
+          id: notice.id || String(Date.now()),
+          name: 'Table',
+          color: 'yellow',
+          message: notice.message,
+        },
+      ]);
+      const t = setTimeout(() => setNoticeToast(''), 4500);
+      animTimersRef.current.push(t);
+    };
+
     const onReconnect = () => {
       if (joinAttempted.current && identity.playerName) {
         emitWithAck('room:join', {
@@ -222,6 +244,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
     socket.on('game:rolled', onRolled);
     socket.on('game:moved', onMoved);
     socket.on('room:chat', onChat);
+    socket.on('room:notice', onNotice);
     socket.on('connect', onReconnect);
 
     return () => {
@@ -231,6 +254,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
       socket.off('game:rolled', onRolled);
       socket.off('game:moved', onMoved);
       socket.off('room:chat', onChat);
+      socket.off('room:notice', onNotice);
       socket.off('connect', onReconnect);
     };
   }, [normalizedCode]);
@@ -404,8 +428,12 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
             required
             placeholder="Enter your name..."
             value={nameInput}
-            onChange={(e) => setNameInput(e.target.value)}
+            onChange={(e) => {
+              setNameInput(e.target.value);
+              if (e.target.value.trim()) setError('');
+            }}
           />
+          {error && <div className="err-banner">{error}</div>}
           <button type="submit" className="btn btn-gold btn-full">
             Sit at Table
           </button>
@@ -475,6 +503,12 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
           Leave
         </button>
       </div>
+
+      {noticeToast && (
+        <div className="notice-toast" role="status">
+          👋 {noticeToast}
+        </div>
+      )}
 
       {error && <div className="err-banner">{error}</div>}
 

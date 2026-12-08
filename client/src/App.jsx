@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { getPlayerIdentity, savePlayerIdentity } from './lib/api';
+import { emitWithAck } from './lib/socket';
 import { isSoundMuted, setSoundMuted, sfx } from './lib/sound';
 import HomePage from './pages/HomePage';
 import RoomPage from './pages/RoomPage';
+import PassPlayPage from './pages/PassPlayPage';
 import RulesModal from './components/RulesModal';
 
 function parseRoute(pathname) {
@@ -18,14 +20,23 @@ export default function App() {
   const [identity, setIdentity] = useState(() => getPlayerIdentity());
   const [muted, setMuted] = useState(() => isSoundMuted());
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [passPlayConfig, setPassPlayConfig] = useState(null);
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => {
+      setPassPlayConfig(null);
+      setPath(window.location.pathname);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   function navigate(nextPath) {
+    const wasInRoom = parseRoute(window.location.pathname).view === 'room';
+    if (wasInRoom && nextPath === '/') {
+      emitWithAck('room:leave').catch(() => {});
+    }
+    setPassPlayConfig(null);
     if (nextPath !== window.location.pathname) {
       window.history.pushState({}, '', nextPath);
       setPath(nextPath);
@@ -91,7 +102,12 @@ export default function App() {
         </div>
       </header>
 
-      {route.view === 'room' ? (
+      {passPlayConfig ? (
+        <PassPlayPage
+          config={passPlayConfig}
+          onExit={() => setPassPlayConfig(null)}
+        />
+      ) : route.view === 'room' ? (
         <RoomPage
           code={route.code}
           identity={identity}
@@ -103,6 +119,7 @@ export default function App() {
           identity={identity}
           onUpdateName={updatePlayerName}
           onNavigate={navigate}
+          onStartPassPlay={(cfg) => setPassPlayConfig(cfg)}
         />
       )}
 
