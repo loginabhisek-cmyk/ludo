@@ -32,44 +32,100 @@ function getCtx() {
   return audioCtx;
 }
 
-function playTone(freq, duration, type = 'sine', gain = 0.08, delay = 0) {
+function tone(freq, duration, type = 'sine', gain = 0.08, delay = 0, endFreq = null) {
   const ctx = getCtx();
   if (!ctx) return;
-  const now = ctx.currentTime + delay;
+  const start = ctx.currentTime + delay;
   const osc = ctx.createOscillator();
   const vol = ctx.createGain();
   osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  vol.gain.setValueAtTime(0.0001, now);
-  vol.gain.exponentialRampToValueAtTime(gain, now + 0.015);
-  vol.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq !== null) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + duration);
+  }
+  vol.gain.setValueAtTime(0.0001, start);
+  vol.gain.exponentialRampToValueAtTime(gain, start + 0.012);
+  vol.gain.exponentialRampToValueAtTime(0.0001, start + duration);
   osc.connect(vol);
   vol.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + duration + 0.02);
+  osc.start(start);
+  osc.stop(start + duration + 0.02);
+}
+
+function clickBurst(delay = 0, centerFreq = 900, gain = 0.06) {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const size = Math.floor(ctx.sampleRate * 0.028);
+  const buffer = ctx.createBuffer(1, size, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < size; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (size * 0.35));
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.value = centerFreq;
+  filter.Q.value = 1.8;
+
+  const vol = ctx.createGain();
+  vol.gain.value = gain;
+
+  src.connect(filter);
+  filter.connect(vol);
+  vol.connect(ctx.destination);
+  src.start(ctx.currentTime + delay);
 }
 
 export const sfx = {
+  uiClick() {
+    tone(640, 0.04, 'sine', 0.04, 0, 520);
+  },
   roll() {
-    playTone(280, 0.06, 'triangle', 0.07, 0);
-    playTone(360, 0.06, 'triangle', 0.07, 0.05);
-    playTone(460, 0.08, 'triangle', 0.08, 0.1);
+    [0, 0.05, 0.105, 0.16, 0.22].forEach((d, i) => {
+      clickBurst(d, 720 + i * 160, 0.09);
+      tone(220 + i * 35, 0.04, 'triangle', 0.045, d);
+    });
+  },
+  hop(stepIndex = 0) {
+    const base = 420 + Math.min(stepIndex, 6) * 32;
+    tone(base, 0.065, 'sine', 0.085, 0, base * 1.22);
+    clickBurst(0, 1100, 0.03);
+  },
+  deploy() {
+    tone(392, 0.09, 'triangle', 0.08, 0, 523.25);
+    tone(659.25, 0.13, 'sine', 0.09, 0.06);
   },
   step() {
-    playTone(520, 0.07, 'sine', 0.07, 0);
+    tone(500, 0.065, 'sine', 0.075, 0);
   },
   capture() {
-    playTone(440, 0.09, 'sawtooth', 0.06, 0);
-    playTone(660, 0.14, 'triangle', 0.08, 0.07);
+    tone(190, 0.14, 'sawtooth', 0.09, 0, 75);
+    tone(780, 0.24, 'triangle', 0.08, 0.04, 240);
   },
   home() {
-    playTone(523.25, 0.1, 'sine', 0.08, 0);
-    playTone(659.25, 0.1, 'sine', 0.08, 0.09);
-    playTone(783.99, 0.16, 'sine', 0.09, 0.18);
+    tone(523.25, 0.12, 'sine', 0.09, 0);
+    tone(659.25, 0.12, 'sine', 0.09, 0.07);
+    tone(783.99, 0.16, 'sine', 0.09, 0.14);
+    tone(1046.5, 0.24, 'triangle', 0.09, 0.21);
+  },
+  turnPing() {
+    tone(587.33, 0.09, 'sine', 0.055, 0);
+    tone(880, 0.14, 'sine', 0.055, 0.08);
+  },
+  forfeit() {
+    tone(320, 0.14, 'sawtooth', 0.05, 0, 210);
+    tone(240, 0.18, 'sawtooth', 0.05, 0.12, 150);
   },
   win() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-      playTone(f, 0.22, 'triangle', 0.09, idx * 0.1);
-    });
+    [
+      [523.25, 0],
+      [659.25, 0.09],
+      [783.99, 0.18],
+      [1046.5, 0.28],
+      [783.99, 0.42],
+      [1046.5, 0.52],
+    ].forEach(([f, d]) => tone(f, 0.24, 'triangle', 0.095, d));
   },
 };

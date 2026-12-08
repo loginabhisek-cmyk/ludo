@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COLOR_THEMES } from '../lib/ludoBoard';
 
-const QUICK_REACTIONS = ['🎲', '🔥', '👏', '😅', '💀', 'GG!'];
+const QUICK_REACTIONS = ['🎲', '🔥', '👏', '😅', '💀', 'Nice!', 'GG!'];
 
 export default function ChatBox({ messages, onSend }) {
   const [text, setText] = useState('');
@@ -61,7 +61,7 @@ export default function ChatBox({ messages, onSend }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" className="btn btn-sm">
+        <button type="submit" className="btn btn-sm btn-gold">
           Send
         </button>
       </form>

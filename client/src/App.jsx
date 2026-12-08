@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getPlayerIdentity, savePlayerIdentity } from './lib/api';
-import { isSoundMuted, setSoundMuted } from './lib/sound';
+import { isSoundMuted, setSoundMuted, sfx } from './lib/sound';
 import HomePage from './pages/HomePage';
 import RoomPage from './pages/RoomPage';
 import RulesModal from './components/RulesModal';
@@ -41,7 +41,9 @@ export default function App() {
   }
 
   function toggleMute() {
-    setMuted(setSoundMuted(!muted));
+    const next = setSoundMuted(!muted);
+    setMuted(next);
+    if (!next) sfx.uiClick();
   }
 
   const route = parseRoute(path);
@@ -52,7 +54,10 @@ export default function App() {
         <button
           type="button"
           className="brand-btn"
-          onClick={() => navigate('/')}
+          onClick={() => {
+            sfx.uiClick();
+            navigate('/');
+          }}
         >
           <span className="brand-logo" aria-hidden="true">
             <i style={{ background: '#ef4444' }} />
@@ -60,23 +65,28 @@ export default function App() {
             <i style={{ background: '#3b82f6' }} />
             <i style={{ background: '#eab308' }} />
           </span>
-          <span>Ludo Arena</span>
+          <span className="brand-title">
+            Ludo <span className="brand-gold">Royale</span>
+          </span>
         </button>
 
         <div className="header-actions">
           <button
             type="button"
-            className="btn btn-sm btn-muted"
-            onClick={() => setRulesOpen(true)}
+            className="btn btn-sm btn-glass"
+            onClick={() => {
+              sfx.uiClick();
+              setRulesOpen(true);
+            }}
           >
-            Rules
+            📖 Rules
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-muted"
+            className="btn btn-sm btn-glass"
             onClick={toggleMute}
           >
-            {muted ? 'Sound Off' : 'Sound On'}
+            {muted ? '🔇 Muted' : '🔊 Sound'}
           </button>
         </div>
       </header>

@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { lookupRoom } from '../lib/api';
 import { emitWithAck, getSocket } from '../lib/socket';
-import { COLOR_THEMES } from '../lib/ludoBoard';
+import { COLOR_THEMES, getTokenBoardPosition } from '../lib/ludoBoard';
 import { sfx } from '../lib/sound';
 import LudoBoard from '../components/LudoBoard';
 import Dice from '../components/Dice';
@@ -21,12 +21,25 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
   const [rolling, setRolling] = useState(false);
   const [copied, setCopied] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
+
+  const [overrideTokens, setOverrideTokens] = useState(null);
+  const [hoppingKey, setHoppingKey] = useState(null);
+  const [fxBurst, setFxBurst] = useState(null);
+
   const joinAttempted = useRef(false);
+  const animTimersRef = useRef([]);
+  const prevTurnRef = useRef(null);
+  const autoMoveLockRef = useRef(null);
 
   const inviteUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/room/${normalizedCode}`
       : `/room/${normalizedCode}`;
+
+  function clearAnimTimers() {
+    for (const t of animTimersRef.current) clearTimeout(t);
+    animTimersRef.current = [];
+  }
 
   async function joinRoomNow(playerNameToUse) {
     setError('');
@@ -83,22 +96,109 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
       }
     };
 
-    const onRolled = ({ room: nextRoom }) => {
+    const onRolled = ({ forfeited, room: nextRoom }) => {
       if (nextRoom?.code === normalizedCode) {
         sfx.roll();
         setRolling(true);
         setRoom(nextRoom);
-        setTimeout(() => setRolling(false), 260);
+        const t = setTimeout(() => {
+          setRolling(false);
+          if (forfeited) sfx.forfeit();
+        }, 320);
+        animTimersRef.current.push(t);
       }
     };
 
-    const onMoved = ({ moveResult, room: nextRoom }) => {
-      if (nextRoom?.code === normalizedCode) {
-        setRoom(nextRoom);
-        if (moveResult?.gameFinished) sfx.win();
-        else if (moveResult?.captured?.length > 0) sfx.capture();
-        else if (moveResult?.reachedHome) sfx.home();
-        else sfx.step();
+    const onMoved = ({ playerId, tokenIndex, moveResult, room: nextRoom }) => {
+      if (nextRoom?.code !== normalizedCode) return;
+
+      clearAnimTimers();
+      setRoom(nextRoom);
+
+      const fromStep = moveResult?.fromStep ?? -1;
+      const toStep = moveResult?.toStep ?? -1;
+      const mover = nextRoom.players.find((p) => p.playerId === playerId);
+
+      if (!mover || fromStep === -1 || toStep <= fromStep || toStep - fromStep > 6) {
+        if (fromStep === -1) {
+          sfx.deploy();
+          setHoppingKey(`${playerId}-${tokenIndex}`);
+          const t = setTimeout(() => setHoppingKey(null), 260);
+          animTimersRef.current.push(t);
+        } else {
+          sfx.step();
+        }
+        return;
+      }
+
+      const stepsCount = toStep - fromStep;
+      // Hold captured opponents briefly at landing square until hop lands
+      const baseTokensMap = {};
+      for (const p of nextRoom.players) {
+        baseTokensMap[p.playerId] = [...p.tokens];
+      }
+      baseTokensMap[playerId][tokenIndex] = fromStep;
+
+      if (moveResult?.captured?.length > 0) {
+        for (const cap of moveResult.captured) {
+          const capPlayer = nextRoom.players.find((p) => p.playerId === cap.playerId);
+          if (capPlayer) {
+            // Find opponent step matching landing square
+            const offsets = { red: 0, green: 13, yellow: 26, blue: 39 };
+            const landingGlobal = (offsets[mover.color] + toStep) % 52;
+            const oppStep = (landingGlobal - offsets[capPlayer.color] + 52) % 52;
+            baseTokensMap[cap.playerId][cap.tokenIndex] = oppStep;
+          }
+        }
+      }
+
+      setOverrideTokens(baseTokensMap);
+
+      for (let i = 1; i <= stepsCount; i++) {
+        const timer = setTimeout(() => {
+          const curStep = fromStep + i;
+          setOverrideTokens((prev) => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              [playerId]: prev[playerId].map((val, idx) =>
+                idx === tokenIndex ? curStep : val
+              ),
+            };
+          });
+          setHoppingKey(`${playerId}-${tokenIndex}`);
+          sfx.hop(i - 1);
+
+          if (i === stepsCount) {
+            const finishTimer = setTimeout(() => {
+              setOverrideTokens(null);
+              setHoppingKey(null);
+              if (moveResult?.gameFinished) {
+                sfx.win();
+              } else if (moveResult?.captured?.length > 0) {
+                sfx.capture();
+                const pos = getTokenBoardPosition(mover.color, tokenIndex, toStep);
+                setFxBurst({
+                  key: Date.now(),
+                  type: 'capture',
+                  leftPct: ((pos.col + 0.5) / 15) * 100,
+                  topPct: ((pos.row + 0.5) / 15) * 100,
+                });
+              } else if (moveResult?.reachedHome) {
+                sfx.home();
+                const pos = getTokenBoardPosition(mover.color, tokenIndex, toStep);
+                setFxBurst({
+                  key: Date.now(),
+                  type: 'home',
+                  leftPct: ((pos.col + 0.5) / 15) * 100,
+                  topPct: ((pos.row + 0.5) / 15) * 100,
+                });
+              }
+            }, 135);
+            animTimersRef.current.push(finishTimer);
+          }
+        }, i * 130);
+        animTimersRef.current.push(timer);
       }
     };
 
@@ -126,6 +226,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
 
     return () => {
       mounted = false;
+      clearAnimTimers();
       socket.off('room:state', onRoomState);
       socket.off('game:rolled', onRolled);
       socket.off('game:moved', onMoved);
@@ -141,6 +242,42 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
     room?.gameState?.currentTurnPlayerId === identity.playerId;
   const canRoll = isMyTurn && room?.gameState?.phase === 'roll';
 
+  // Gentle chime when it transitions to your turn
+  useEffect(() => {
+    const cur = room?.gameState?.currentTurnPlayerId;
+    if (
+      room?.status === 'playing' &&
+      cur === identity.playerId &&
+      prevTurnRef.current !== identity.playerId
+    ) {
+      sfx.turnPing();
+    }
+    prevTurnRef.current = cur || null;
+  }, [room?.status, room?.gameState?.currentTurnPlayerId, identity.playerId]);
+
+  // Ludo King convenience: auto-move when only 1 token has a legal move
+  useEffect(() => {
+    if (
+      !isMyTurn ||
+      room?.gameState?.phase !== 'move' ||
+      !room?.legalMoves ||
+      room.legalMoves.length !== 1 ||
+      rolling
+    ) {
+      autoMoveLockRef.current = null;
+      return undefined;
+    }
+
+    const lockKey = `${room.gameState.diceValue}-${room.legalMoves[0]}-${room.gameState.turnDeadline}`;
+    if (autoMoveLockRef.current === lockKey) return undefined;
+    autoMoveLockRef.current = lockKey;
+
+    const t = setTimeout(() => {
+      handleMoveToken(room.legalMoves[0]);
+    }, 420);
+    return () => clearTimeout(t);
+  }, [isMyTurn, room?.gameState?.phase, room?.legalMoves, rolling]);
+
   // Keyboard shortcut: Spacebar to roll dice when it's your turn
   useEffect(() => {
     function onKeyDown(e) {
@@ -155,6 +292,15 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canRoll, rolling]);
 
+  const displayPlayers = useMemo(() => {
+    if (!room?.players) return [];
+    if (!overrideTokens) return room.players;
+    return room.players.map((p) => ({
+      ...p,
+      tokens: overrideTokens[p.playerId] || p.tokens,
+    }));
+  }, [room?.players, overrideTokens]);
+
   async function handleRollDice() {
     if (!canRoll || rolling) return;
     setRolling(true);
@@ -163,7 +309,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
     } catch (err) {
       setError(err.message);
     } finally {
-      setTimeout(() => setRolling(false), 260);
+      setTimeout(() => setRolling(false), 320);
     }
   }
 
@@ -176,6 +322,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
   }
 
   async function handleLeave() {
+    sfx.uiClick();
     try {
       await emitWithAck('room:leave');
     } catch {
@@ -185,28 +332,46 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
   }
 
   function copyText(text, label) {
+    sfx.uiClick();
     navigator.clipboard?.writeText(text).then(() => {
       setCopied(label);
-      setTimeout(() => setCopied(''), 1800);
+      setTimeout(() => setCopied(''), 2000);
     });
+  }
+
+  async function handleShare() {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Join my Ludo room (${room.code})`,
+          text: `Come play Ludo with me! Room code: ${room.code}`,
+          url: inviteUrl,
+        });
+        return;
+      } catch {
+        // Fallback to copy
+      }
+    }
+    copyText(inviteUrl, 'url');
   }
 
   if (loading) {
     return (
-      <main className="center-card card">
-        <h2>Joining Table {normalizedCode}...</h2>
-        <p className="hint-text">Syncing room state...</p>
+      <main className="center-card card royal-card">
+        <div className="loader-dice">🎲</div>
+        <h2>Entering Table {normalizedCode}</h2>
+        <p className="hint-text">Setting up the board...</p>
       </main>
     );
   }
 
   if (error && !room) {
     return (
-      <main className="center-card card">
-        <h2>Unable to Enter Room</h2>
+      <main className="center-card card royal-card">
+        <h2>Couldn&apos;t Join This Table</h2>
         <div className="err-banner">{error}</div>
-        <button type="button" className="btn btn-primary" onClick={() => onNavigate('/')}>
-          Back to Lobby
+        <button type="button" className="btn btn-gold" onClick={() => onNavigate('/')}>
+          Back to Home
         </button>
       </main>
     );
@@ -214,11 +379,15 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
 
   if (needsName && !room) {
     return (
-      <main className="center-card card">
-        <div className="badge">{preview?.isPrivate ? 'Private Room' : 'Public Room'}</div>
-        <h2>{preview?.name || `Room ${normalizedCode}`}</h2>
+      <main className="center-card card royal-card">
+        <div className="badge badge-gold">
+          {preview?.isPrivate ? '🔒 Private Room' : '🌐 Public Room'}
+        </div>
+        <h2>{preview?.name || `Table ${normalizedCode}`}</h2>
         <p className="hint-text">
-          {preview ? `${preview.playerCount}/${preview.maxPlayers} players seated` : 'Enter your nickname to join'}
+          {preview
+            ? `${preview.playerCount} of ${preview.maxPlayers} players seated`
+            : 'Pick a nickname to sit at the table'}
         </p>
         <form
           className="join-prompt-form"
@@ -233,12 +402,12 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
             maxLength={24}
             autoFocus
             required
-            placeholder="Your nickname..."
+            placeholder="Enter your name..."
             value={nameInput}
             onChange={(e) => setNameInput(e.target.value)}
           />
-          <button type="submit" className="btn btn-primary btn-full">
-            Enter Table
+          <button type="submit" className="btn btn-gold btn-full">
+            Sit at Table
           </button>
         </form>
       </main>
@@ -251,39 +420,59 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
     (p) => p.playerId === room.gameState.currentTurnPlayerId
   );
 
+  const playerByColor = (color) =>
+    room.players.find((p) => p.color === color) || null;
+
+  const renderCornerPod = (color, align) => {
+    const p = playerByColor(color);
+    return (
+      <PlayerCard
+        player={p}
+        align={align}
+        isCurrentTurn={p ? room.gameState.currentTurnPlayerId === p.playerId : false}
+        isMe={p ? p.playerId === identity.playerId : false}
+        turnDeadline={room.gameState.turnDeadline}
+        turnSeconds={room.turnSeconds}
+        diceValue={room.gameState.diceValue}
+        rolling={rolling}
+        canRoll={p ? canRoll && p.playerId === identity.playerId : false}
+        onRoll={handleRollDice}
+      />
+    );
+  };
+
   return (
     <main className="room-layout">
       {/* Top Room Header */}
-      <div className="room-topbar card">
+      <div className="room-topbar card royal-card">
         <div className="room-title-wrap">
           <div className="room-title-row">
             <h2>{room.name}</h2>
             <span className={`vis-badge ${room.isPrivate ? 'private' : 'public'}`}>
-              {room.isPrivate ? 'Private Room' : 'Public Room'}
+              {room.isPrivate ? '🔒 Private' : '🌐 Public'}
             </span>
           </div>
           <div className="share-strip">
-            <span>Code:</span>
             <button
               type="button"
               className="copy-chip"
               onClick={() => copyText(room.code, 'code')}
               title="Copy room code"
             >
-              <strong>{room.code}</strong> {copied === 'code' ? 'Copied!' : 'Copy'}
+              Code: <strong>{room.code}</strong> {copied === 'code' ? '✓ Copied!' : '📋'}
             </button>
             <button
               type="button"
-              className="copy-chip"
-              onClick={() => copyText(inviteUrl, 'url')}
-              title="Copy direct invite link"
+              className="copy-chip copy-chip-gold"
+              onClick={handleShare}
+              title="Share invite link"
             >
-              {copied === 'url' ? 'Invite Link Copied!' : 'Copy Invite URL'}
+              {copied === 'url' ? '✓ Invite Link Copied!' : '🔗 Share Invite URL'}
             </button>
           </div>
         </div>
-        <button type="button" className="btn btn-danger-ghost" onClick={handleLeave}>
-          Leave Table
+        <button type="button" className="btn btn-danger-ghost btn-sm" onClick={handleLeave}>
+          Leave
         </button>
       </div>
 
@@ -292,52 +481,92 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
       {/* WAITING LOBBY */}
       {room.status === 'waiting' && (
         <div className="waiting-grid">
-          <section className="card panel">
-            <h3>Players Seated ({room.players.length}/{room.maxPlayers})</h3>
-            <p className="hint-text">
-              {room.isPrivate
-                ? 'Share the room code or invite URL above with your friends to join this private table.'
-                : 'Anyone in the Global Lobby (or with your link) can join until seats fill.'}
-            </p>
+          <section className="card royal-card panel">
+            <div className="waiting-head">
+              <div>
+                <h3>Table Lobby ({room.players.length}/{room.maxPlayers})</h3>
+                <p className="hint-text">
+                  {room.isPrivate
+                    ? 'Invite friends using the room code or share link above.'
+                    : 'Waiting for players from the global lobby (or share your link).'}
+                </p>
+              </div>
+              <span className="timer-tag">
+                {room.turnSeconds ? `⏱ ${room.turnSeconds}s/turn` : '∞ No timer'}
+              </span>
+            </div>
 
-            <div className="seat-list">
-              {room.players.map((p) => {
+            <div className="seat-cards-grid">
+              {Array.from({ length: room.maxPlayers }).map((_, slotIdx) => {
+                const p = room.players[slotIdx];
+                if (!p) {
+                  return (
+                    <div key={`empty-${slotIdx}`} className="seat-card is-open">
+                      <div className="seat-open-label">Empty Seat</div>
+                      <div className="seat-open-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={handleShare}
+                        >
+                          Invite Friend
+                        </button>
+                        {isHost && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-muted"
+                            onClick={() => {
+                              sfx.uiClick();
+                              emitWithAck('room:addBot');
+                            }}
+                          >
+                            + Bot
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
                 const theme = COLOR_THEMES[p.color];
                 return (
-                  <div key={p.playerId} className="seat-item">
-                    <div className="seat-left">
-                      <span
-                        className="seat-swatch"
-                        style={{ background: theme.hex }}
-                      />
-                      <div>
+                  <div
+                    key={p.playerId}
+                    className="seat-card is-filled"
+                    style={{ '--seat-color': theme.hex }}
+                  >
+                    <div className="seat-card-top">
+                      <div className="seat-pawn-avatar" style={{ background: theme.hex }}>
+                        {p.isBot ? '🤖' : p.name.slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="seat-info">
                         <strong>{p.name}</strong>
                         <div className="seat-badges">
                           {p.playerId === identity.playerId && (
                             <span className="pill pill-you">You</span>
                           )}
-                          {p.isHost && <span className="pill">Host</span>}
+                          {p.isHost && <span className="pill pill-gold">👑 Host</span>}
                           {p.isBot && <span className="pill pill-bot">Bot</span>}
                           {!p.isHost && !p.isBot && (
                             <span className={`pill ${p.ready ? 'pill-ready' : ''}`}>
-                              {p.ready ? 'Ready' : 'Not Ready'}
+                              {p.ready ? '✓ Ready' : 'Waiting'}
                             </span>
                           )}
                         </div>
                       </div>
+                      {isHost && p.playerId !== identity.playerId && (
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Remove from table"
+                          onClick={() =>
+                            emitWithAck('room:removePlayer', { targetPlayerId: p.playerId })
+                          }
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
-
-                    {isHost && p.playerId !== identity.playerId && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-muted"
-                        onClick={() =>
-                          emitWithAck('room:removePlayer', { targetPlayerId: p.playerId })
-                        }
-                      >
-                        Remove
-                      </button>
-                    )}
                   </div>
                 );
               })}
@@ -345,7 +574,7 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
 
             {myPlayer && (
               <div className="color-picker">
-                <span>Your Token Color:</span>
+                <span>Pick Your Pawn Color</span>
                 <div className="color-options">
                   {COLORS.map((c) => {
                     const takenByOther = room.players.some(
@@ -360,7 +589,10 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
                         className={`color-dot ${selected ? 'selected' : ''}`}
                         style={{ background: COLOR_THEMES[c].hex }}
                         title={takenByOther ? `${c} taken` : `Choose ${c}`}
-                        onClick={() => emitWithAck('room:selectColor', { color: c })}
+                        onClick={() => {
+                          sfx.uiClick();
+                          emitWithAck('room:selectColor', { color: c });
+                        }}
                       />
                     );
                   })}
@@ -370,38 +602,35 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
 
             <div className="lobby-actions">
               {isHost ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={room.players.length < 2}
-                    onClick={() => emitWithAck('room:start')}
-                  >
-                    {room.players.length < 2 ? 'Need 2+ Players to Start' : 'Start Match'}
-                  </button>
-                  {room.players.length < room.maxPlayers && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => emitWithAck('room:addBot')}
-                    >
-                      + Add Bot
-                    </button>
-                  )}
-                </>
+                <button
+                  type="button"
+                  className="btn btn-gold btn-lg"
+                  disabled={room.players.length < 2}
+                  onClick={() => {
+                    sfx.uiClick();
+                    emitWithAck('room:start');
+                  }}
+                >
+                  {room.players.length < 2
+                    ? 'Waiting for 1 More Player...'
+                    : '🎲 Start Ludo Match'}
+                </button>
               ) : (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  onClick={() => emitWithAck('room:toggleReady')}
+                  className={`btn btn-lg ${myPlayer?.ready ? 'btn-secondary' : 'btn-gold'}`}
+                  onClick={() => {
+                    sfx.uiClick();
+                    emitWithAck('room:toggleReady');
+                  }}
                 >
-                  {myPlayer?.ready ? 'Cancel Ready' : 'Mark Ready'}
+                  {myPlayer?.ready ? '✓ Ready! (Tap to Cancel)' : 'Tap When Ready'}
                 </button>
               )}
             </div>
           </section>
 
-          <section className="card panel">
+          <section className="card royal-card panel">
             <ChatBox
               messages={chatMessages}
               onSend={(message) => getSocket().emit('room:chat', { message })}
@@ -412,32 +641,31 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
 
       {/* ACTIVE GAME OR FINISHED */}
       {(room.status === 'playing' || room.status === 'finished') && (
-        <div className="game-grid">
-          <div className="board-column">
-            <div className="action-banner card">
-              <span
-                className="banner-dot"
-                style={{
-                  background: COLOR_THEMES[activePlayer?.color]?.hex || '#38bdf8',
-                }}
-              />
-              <span>{room.gameState.lastAction}</span>
+        <div className="game-arena">
+          <div className="board-stage">
+            {/* Top 2 Corner Pods: Red (Left) & Green (Right) */}
+            <div className="corner-row">
+              {renderCornerPod('red', 'left')}
+              {renderCornerPod('green', 'right')}
             </div>
 
             <div className="board-wrapper">
               <LudoBoard
-                players={room.players}
+                players={displayPlayers}
                 currentTurnPlayerId={room.gameState.currentTurnPlayerId}
                 myPlayerId={identity.playerId}
                 phase={room.gameState.phase}
                 legalMoves={room.legalMoves}
+                hoppingKey={hoppingKey}
+                fxBurst={fxBurst}
                 onMoveToken={handleMoveToken}
               />
 
               {room.status === 'finished' && (
                 <div className="podium-overlay">
-                  <div className="podium-card card">
-                    <div className="badge">Match Complete</div>
+                  <div className="podium-card card royal-card">
+                    <div className="confetti-bar" aria-hidden="true">🎉 🏆 🎲 🏆 🎉</div>
+                    <div className="badge badge-gold">Match Complete</div>
                     <h2>
                       {room.players.find((p) => p.finishedRank === 1)?.name || 'Winner'} Wins!
                     </h2>
@@ -446,7 +674,15 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
                         .sort((a, b) => (a.finishedRank || 9) - (b.finishedRank || 9))
                         .map((p) => (
                           <div key={p.playerId} className="podium-row">
-                            <span className="podium-rank">#{p.finishedRank}</span>
+                            <span className="podium-rank">
+                              {p.finishedRank === 1
+                                ? '👑 1st'
+                                : p.finishedRank === 2
+                                ? '🥈 2nd'
+                                : p.finishedRank === 3
+                                ? '🥉 3rd'
+                                : `#${p.finishedRank}`}
+                            </span>
                             <span
                               className="seat-swatch"
                               style={{ background: COLOR_THEMES[p.color].hex }}
@@ -459,8 +695,11 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
                       {isHost && (
                         <button
                           type="button"
-                          className="btn btn-primary"
-                          onClick={() => emitWithAck('room:rematch')}
+                          className="btn btn-gold"
+                          onClick={() => {
+                            sfx.uiClick();
+                            emitWithAck('room:rematch');
+                          }}
                         >
                           Play Again
                         </button>
@@ -470,17 +709,31 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
                         className="btn btn-secondary"
                         onClick={() => onNavigate('/')}
                       >
-                        Back to Lobby
+                        Back to Home
                       </button>
                     </div>
                   </div>
                 </div>
               )}
             </div>
+
+            {/* Bottom 2 Corner Pods: Blue (Left) & Yellow (Right) */}
+            <div className="corner-row">
+              {renderCornerPod('blue', 'left')}
+              {renderCornerPod('yellow', 'right')}
+            </div>
           </div>
 
-          <aside className="side-column">
-            <div className="card panel dice-panel">
+          <aside className="side-rail">
+            <div className={`card royal-card panel turn-spotlight ${isMyTurn ? 'is-mine' : ''}`}>
+              <div className="spotlight-label">
+                {isMyTurn
+                  ? room.gameState.phase === 'roll'
+                    ? 'Your Turn — Roll the Dice!'
+                    : 'Your Turn — Tap a Glowing Pawn!'
+                  : `${activePlayer?.name || 'Player'}'s Turn`}
+              </div>
+
               <Dice
                 value={room.gameState.diceValue}
                 rolling={rolling}
@@ -488,22 +741,19 @@ export default function RoomPage({ code, identity, onUpdateName, onNavigate }) {
                 activeColor={activePlayer?.color}
                 onRoll={handleRollDice}
               />
-            </div>
 
-            <div className="players-stack">
-              {room.players.map((p) => (
-                <PlayerCard
-                  key={p.playerId}
-                  player={p}
-                  isCurrentTurn={room.gameState.currentTurnPlayerId === p.playerId}
-                  isMe={p.playerId === identity.playerId}
-                  turnDeadline={room.gameState.turnDeadline}
-                  turnSeconds={room.turnSeconds}
+              <div className="action-feed">
+                <span
+                  className="banner-dot"
+                  style={{
+                    background: COLOR_THEMES[activePlayer?.color]?.hex || '#facc15',
+                  }}
                 />
-              ))}
+                <span>{room.gameState.lastAction}</span>
+              </div>
             </div>
 
-            <div className="card panel chat-panel">
+            <div className="card royal-card panel chat-panel">
               <ChatBox
                 messages={chatMessages}
                 onSend={(message) => getSocket().emit('room:chat', { message })}

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { COLOR_THEMES } from '../lib/ludoBoard';
+import Dice from './Dice';
 
-const RANK_MEDAL = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
+const RANK_LABEL = { 1: '👑 1st', 2: '🥈 2nd', 3: '🥉 3rd', 4: '4th' };
 
 export default function PlayerCard({
   player,
@@ -9,10 +10,13 @@ export default function PlayerCard({
   isMe,
   turnDeadline,
   turnSeconds,
+  diceValue,
+  rolling,
+  canRoll,
+  onRoll,
+  align = 'left',
 }) {
   const [remainingSec, setRemainingSec] = useState(0);
-  const theme = COLOR_THEMES[player.color] || COLOR_THEMES.red;
-  const homeCount = player.tokens.filter((t) => t === 56).length;
 
   useEffect(() => {
     if (!isCurrentTurn || !turnDeadline || !turnSeconds) {
@@ -28,59 +32,82 @@ export default function PlayerCard({
     return () => clearInterval(id);
   }, [isCurrentTurn, turnDeadline, turnSeconds]);
 
+  if (!player) {
+    return <div className="player-pod is-empty" aria-hidden="true" />;
+  }
+
+  const theme = COLOR_THEMES[player.color] || COLOR_THEMES.red;
+  const homeCount = player.tokens.filter((t) => t === 56).length;
   const progressPct =
     isCurrentTurn && turnSeconds > 0
       ? Math.min(100, Math.max(0, (remainingSec / turnSeconds) * 100))
       : 0;
+  const initial = (player.name || 'P').slice(0, 1).toUpperCase();
 
   return (
     <div
-      className={`player-card ${isCurrentTurn ? 'is-turn' : ''} ${isMe ? 'is-me' : ''}`}
+      className={`player-pod align-${align} ${isCurrentTurn ? 'is-turn' : ''} ${
+        isMe ? 'is-me' : ''
+      }`}
       style={{
         '--seat-color': theme.hex,
+        '--seat-dark': theme.dark,
         '--seat-light': theme.light,
       }}
     >
-      <div className="player-card-top">
-        <span className="seat-dot" />
-        <div className="player-meta">
-          <div className="player-name">
+      <div className="pod-avatar">
+        <span>{player.isBot ? '🤖' : initial}</span>
+      </div>
+
+      <div className="pod-body">
+        <div className="pod-name-row">
+          <span className="pod-name" title={player.name}>
             {player.name}
-            {isMe && <span className="pill pill-you">You</span>}
-            {player.isHost && <span className="pill">Host</span>}
-            {player.isBot && <span className="pill pill-bot">Bot</span>}
-            {!player.connected && !player.isBot && (
-              <span className="pill pill-off">Offline</span>
-            )}
-          </div>
-          <div className="player-sub">
-            {player.finishedRank ? (
-              <span className="rank-tag">Finished {RANK_MEDAL[player.finishedRank]}</span>
-            ) : (
-              <span>{homeCount}/4 Home</span>
-            )}
-          </div>
-        </div>
-        {isCurrentTurn && turnSeconds > 0 && (
-          <span className={`turn-clock ${remainingSec <= 5 ? 'urgent' : ''}`}>
-            {remainingSec}s
           </span>
+          {isMe && <span className="pill pill-you">You</span>}
+          {player.isBot && <span className="pill pill-bot">Bot</span>}
+          {!player.connected && !player.isBot && (
+            <span className="pill pill-off">Off</span>
+          )}
+        </div>
+
+        <div className="pod-status-row">
+          {player.finishedRank ? (
+            <span className="rank-tag">{RANK_LABEL[player.finishedRank]}</span>
+          ) : (
+            <div className="token-pips" title={`${homeCount}/4 Home`}>
+              {player.tokens.map((step, i) => (
+                <span
+                  key={i}
+                  className={`mini-pip ${step === 56 ? 'home' : step >= 0 ? 'active' : ''}`}
+                />
+              ))}
+            </div>
+          )}
+          {isCurrentTurn && turnSeconds > 0 && (
+            <span className={`turn-clock ${remainingSec <= 5 ? 'urgent' : ''}`}>
+              {remainingSec}s
+            </span>
+          )}
+        </div>
+
+        {isCurrentTurn && turnSeconds > 0 && (
+          <div className="turn-bar">
+            <div className="turn-bar-fill" style={{ width: `${progressPct}%` }} />
+          </div>
         )}
       </div>
 
-      <div className="token-pips">
-        {player.tokens.map((step, i) => (
-          <span
-            key={i}
-            className={`mini-pip ${step === 56 ? 'home' : step >= 0 ? 'active' : ''}`}
-            title={step === 56 ? 'Home' : step >= 0 ? `Step ${step}/56` : 'In Yard'}
+      {isCurrentTurn && (
+        <div className="pod-dice">
+          <Dice
+            value={diceValue}
+            rolling={rolling}
+            canRoll={canRoll}
+            activeColor={player.color}
+            compact
+            onRoll={onRoll}
           />
-        ))}
-      </div>
-
-      {isCurrentTurn && turnSeconds > 0 && (
-        <div className="turn-bar">
-          <div className="turn-bar-fill" style={{ width: `${progressPct}%` }} />
         </div>
       )}
     </div>
