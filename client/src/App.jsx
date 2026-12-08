@@ -90,14 +90,14 @@ export default function App() {
               setRulesOpen(true);
             }}
           >
-            📖 Rules
+            Rules
           </button>
           <button
             type="button"
             className="btn btn-sm btn-glass"
             onClick={toggleMute}
           >
-            {muted ? '🔇 Muted' : '🔊 Sound'}
+            {muted ? 'Sound Off' : 'Sound On'}
           </button>
         </div>
       </header>
@@ -124,6 +124,10 @@ export default function App() {
       )}
 
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+
+      <footer className="site-footer">
+        Developed with love - <strong>Abhisek</strong>
+      </footer>
     </div>
   );
 }

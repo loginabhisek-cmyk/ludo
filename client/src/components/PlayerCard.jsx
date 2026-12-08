@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { COLOR_THEMES } from '../lib/ludoBoard';
+import { COLOR_THEMES, HOME_STEP } from '../lib/ludoBoard';
 import Dice from './Dice';
 
-const RANK_LABEL = { 1: '👑 1st', 2: '🥈 2nd', 3: '🥉 3rd', 4: '4th' };
+const RANK_LABEL = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
 
 export default function PlayerCard({
   player,
   isCurrentTurn,
+  isDiceOwner,
   isMe,
   turnDeadline,
   turnSeconds,
+  requireCaptureToHome = false,
   diceValue,
   rolling,
   canRoll,
@@ -37,26 +39,30 @@ export default function PlayerCard({
   }
 
   const theme = COLOR_THEMES[player.color] || COLOR_THEMES.red;
-  const homeCount = player.tokens.filter((t) => t === 56).length;
+  const homeCount = player.tokens.filter((t) => t === HOME_STEP).length;
   const progressPct =
     isCurrentTurn && turnSeconds > 0
       ? Math.min(100, Math.max(0, (remainingSec / turnSeconds) * 100))
       : 0;
   const initial = (player.name || 'P').slice(0, 1).toUpperCase();
+  const showDice = typeof isDiceOwner === 'boolean' ? isDiceOwner : isCurrentTurn;
 
   return (
     <div
       className={`player-pod align-${align} ${isCurrentTurn ? 'is-turn' : ''} ${
-        isMe ? 'is-me' : ''
-      }`}
+        canRoll ? 'can-tap-roll' : ''
+      } ${isMe ? 'is-me' : ''}`}
       style={{
         '--seat-color': theme.hex,
         '--seat-dark': theme.dark,
         '--seat-light': theme.light,
       }}
+      onClick={() => {
+        if (canRoll && !rolling) onRoll();
+      }}
     >
       <div className="pod-avatar">
-        <span>{player.isBot ? '🤖' : initial}</span>
+        <span>{player.isBot ? 'BOT' : initial}</span>
       </div>
 
       <div className="pod-body">
@@ -79,10 +85,15 @@ export default function PlayerCard({
               {player.tokens.map((step, i) => (
                 <span
                   key={i}
-                  className={`mini-pip ${step === 56 ? 'home' : step >= 0 ? 'active' : ''}`}
+                  className={`mini-pip ${step === HOME_STEP ? 'home' : step >= 0 ? 'active' : ''}`}
                 />
               ))}
             </div>
+          )}
+          {requireCaptureToHome && !player.finishedRank && (
+            <span className={`lock-tag ${player.hasCaptured ? 'unlocked' : 'locked'}`}>
+              {player.hasCaptured ? 'Home Open' : 'Locked'}
+            </span>
           )}
           {isCurrentTurn && turnSeconds > 0 && (
             <span className={`turn-clock ${remainingSec <= 5 ? 'urgent' : ''}`}>
@@ -98,8 +109,11 @@ export default function PlayerCard({
         )}
       </div>
 
-      {isCurrentTurn && (
-        <div className="pod-dice">
+      {showDice && (
+        <div
+          className="pod-dice"
+          onClick={(e) => e.stopPropagation()}
+        >
           <Dice
             value={diceValue}
             rolling={rolling}
@@ -108,6 +122,7 @@ export default function PlayerCard({
             compact
             onRoll={onRoll}
           />
+          {canRoll && <span className="pod-roll-tag">ROLL</span>}
         </div>
       )}
     </div>

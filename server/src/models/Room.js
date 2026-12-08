@@ -10,6 +10,7 @@ const PlayerSlotSchema = new mongoose.Schema(
     ready: { type: Boolean, default: false },
     connected: { type: Boolean, default: true },
     tokens: { type: [Number], default: [-1, -1, -1, -1] },
+    hasCaptured: { type: Boolean, default: false },
     finishedRank: { type: Number, default: null },
   },
   { _id: false }
@@ -22,6 +23,9 @@ const RoomSchema = new mongoose.Schema(
     isPrivate: { type: Boolean, default: false, index: true },
     maxPlayers: { type: Number, enum: [2, 3, 4], default: 4 },
     turnSeconds: { type: Number, enum: [0, 15, 25, 45], default: 25 },
+    requireCaptureToHome: { type: Boolean, default: false },
+    fastStart: { type: Boolean, default: false },
+    safePairs: { type: Boolean, default: false },
     status: {
       type: String,
       enum: ['waiting', 'playing', 'finished'],

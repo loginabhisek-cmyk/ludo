@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COLOR_THEMES } from '../lib/ludoBoard';
 
-const QUICK_REACTIONS = ['🎲', '🔥', '👏', '😅', '💀', 'Nice!', 'GG!'];
+const QUICK_REACTIONS = ['Nice!', 'Good luck!', 'Oops!', 'Close!', 'Well played!', 'GG!'];
 
 export default function ChatBox({ messages, onSend }) {
   const [text, setText] = useState('');
@@ -38,7 +38,7 @@ export default function ChatBox({ messages, onSend }) {
       </div>
       <div className="chat-messages" ref={listRef}>
         {messages.length === 0 ? (
-          <div className="chat-empty">Say hi or send a quick reaction!</div>
+          <div className="chat-empty">Say hi or tap a quick message!</div>
         ) : (
           messages.map((m) => (
             <div key={m.id} className="chat-msg">

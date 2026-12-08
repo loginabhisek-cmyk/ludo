@@ -88,6 +88,7 @@ test('capturing opponent on non-safe square sends them to yard and grants bonus 
 
   rollDice(room, 'p1', () => 0.45); // floor(0.45*6)+1 = 3
   const move = applyMove(room, 'p1', 0);
+  assert.equal(room.gameState.diceValue, 3); // Retained until next roll
   assert.equal(move.captured.length, 1);
   assert.equal(move.captured[0].playerId, 'p2');
   assert.equal(room.players[1].tokens[0], -1);
@@ -111,9 +112,9 @@ test('safe squares protect opponent tokens from capture', () => {
 
 test('exact roll required for HOME_STEP and winning ends 2-player game', () => {
   const room = makeRoom(2);
-  room.players[0].tokens = [HOME_STEP, HOME_STEP, HOME_STEP, 54];
-  assert.deepEqual(getValidTokenIndices(room.players[0], 3), []);
-  assert.deepEqual(getValidTokenIndices(room.players[0], 2), [3]);
+  room.players[0].tokens = [HOME_STEP, HOME_STEP, HOME_STEP, 103];
+  assert.deepEqual(getValidTokenIndices(room.players[0], 3, room), []);
+  assert.deepEqual(getValidTokenIndices(room.players[0], 2, room), [3]);
 
   rollDice(room, 'p1', () => 0.2); // floor(0.2*6)+1 = 2
   const move = applyMove(room, 'p1', 3);
@@ -124,4 +125,62 @@ test('exact roll required for HOME_STEP and winning ends 2-player game', () => {
   assert.equal(room.gameState.winnerId, 'p1');
   assert.equal(room.players[0].finishedRank, 1);
   assert.equal(room.players[1].finishedRank, 2);
+});
+
+test('requireCaptureToHome keeps tokens circling outer track until player captures an opponent', () => {
+  const room = makeRoom(2);
+  room.requireCaptureToHome = true;
+  room.players[0].hasCaptured = false;
+  room.players[0].tokens[0] = 49;
+
+  // Roll 3 from step 49 -> circles past 50 -> 51 -> 0 instead of entering home lane (100+)
+  rollDice(room, 'p1', () => 0.45); // dice = 3
+  const move1 = applyMove(room, 'p1', 0);
+  assert.deepEqual(move1.path, [50, 51, 0]);
+  assert.equal(room.players[0].tokens[0], 0);
+  assert.equal(room.players[0].hasCaptured, false);
+
+  // Now capture p2 at global 27 (red step 27, yellow step 1)
+  room.gameState.currentTurnPlayerId = 'p1';
+  room.players[0].tokens[0] = 24;
+  room.players[1].tokens[0] = 1;
+  rollDice(room, 'p1', () => 0.45); // dice = 3 -> red step 27
+  const capMove = applyMove(room, 'p1', 0);
+  assert.equal(capMove.captured.length, 1);
+  assert.equal(capMove.unlockedHome, true);
+  assert.equal(room.players[0].hasCaptured, true);
+
+  // Now home is unlocked: from step 49 rolling 3 enters home lane 101!
+  room.players[0].tokens[0] = 49;
+  rollDice(room, 'p1', () => 0.45); // dice = 3
+  const homeLaneMove = applyMove(room, 'p1', 0);
+  assert.deepEqual(homeLaneMove.path, [50, 100, 101]);
+  assert.equal(room.players[0].tokens[0], 101);
+});
+
+test('safePairs shields stacked same-color opponent tokens and fastStart deploys 1 token', () => {
+  const room = startGame({
+    code: 'FAST01',
+    name: 'Fast Pair',
+    isPrivate: false,
+    maxPlayers: 2,
+    turnSeconds: 25,
+    fastStart: true,
+    safePairs: true,
+    status: 'waiting',
+    hostId: 'p1',
+    players: [
+      { playerId: 'p1', name: 'P1', color: 'red', tokens: [-1, -1, -1, -1], finishedRank: null },
+      { playerId: 'p2', name: 'P2', color: 'yellow', tokens: [-1, -1, -1, -1], finishedRank: null },
+    ],
+  });
+  assert.deepEqual(room.players[0].tokens, [0, -1, -1, -1]);
+
+  // Place 2 yellow tokens on yellow step 1 (global 27)
+  room.players[0].tokens[0] = 24;
+  room.players[1].tokens = [1, 1, -1, -1];
+  rollDice(room, 'p1', () => 0.45); // dice = 3 -> global 27
+  const move = applyMove(room, 'p1', 0);
+  assert.equal(move.captured.length, 0);
+  assert.deepEqual(room.players[1].tokens, [1, 1, -1, -1]);
 });

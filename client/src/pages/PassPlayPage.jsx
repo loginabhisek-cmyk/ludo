@@ -8,17 +8,19 @@ import {
   rollLocalDice,
 } from '../lib/localEngine';
 import LudoBoard from '../components/LudoBoard';
-import Dice from '../components/Dice';
 import PlayerCard from '../components/PlayerCard';
 
 export default function PassPlayPage({ config, onExit }) {
-  const [match, setMatch] = useState(() => createLocalMatch(config.seats));
+  const [match, setMatch] = useState(() => createLocalMatch(config.seats, config.options));
   const [rolling, setRolling] = useState(false);
+  const [rollingPlayerId, setRollingPlayerId] = useState(null);
+  const [diceOwnerHoldId, setDiceOwnerHoldId] = useState(null);
   const [overrideTokens, setOverrideTokens] = useState(null);
   const [hoppingKey, setHoppingKey] = useState(null);
   const [fxBurst, setFxBurst] = useState(null);
 
   const animTimersRef = useRef([]);
+  const rollHoldTimerRef = useRef(null);
   const autoMoveLockRef = useRef(null);
 
   function clearAnimTimers() {
@@ -26,26 +28,60 @@ export default function PassPlayPage({ config, onExit }) {
     animTimersRef.current = [];
   }
 
-  useEffect(() => () => clearAnimTimers(), []);
+  function clearRollHoldTimer() {
+    if (rollHoldTimerRef.current) {
+      clearTimeout(rollHoldTimerRef.current);
+      rollHoldTimerRef.current = null;
+    }
+  }
 
-  const activePlayer = match.players.find(
-    (p) => p.playerId === match.gameState.currentTurnPlayerId
+  useEffect(
+    () => () => {
+      clearAnimTimers();
+      clearRollHoldTimer();
+    },
+    []
   );
+
+  const activeTurnPlayerId = match.gameState.currentTurnPlayerId;
+  const displayDiceOwnerId = diceOwnerHoldId || activeTurnPlayerId;
+  const activePlayer = match.players.find((p) => p.playerId === activeTurnPlayerId);
   const canHumanRoll =
     match.status === 'playing' &&
     match.gameState.phase === 'roll' &&
+    !diceOwnerHoldId &&
     activePlayer &&
     !activePlayer.isBot;
 
   function triggerRoll() {
-    if (match.status !== 'playing' || match.gameState.phase !== 'roll' || rolling) return;
+    if (
+      match.status !== 'playing' ||
+      match.gameState.phase !== 'roll' ||
+      rolling ||
+      diceOwnerHoldId
+    ) {
+      return;
+    }
+    clearRollHoldTimer();
     sfx.roll();
+    const { state: nextState, rollerId, forfeited, turnChanged } = rollLocalDice(match);
+    setRollingPlayerId(rollerId);
+    setDiceOwnerHoldId(rollerId);
     setRolling(true);
-    const { state: nextState, forfeited } = rollLocalDice(match);
     setMatch(nextState);
+
     const t = setTimeout(() => {
       setRolling(false);
       if (forfeited) sfx.forfeit();
+      if (turnChanged) {
+        rollHoldTimerRef.current = setTimeout(() => {
+          setDiceOwnerHoldId(null);
+          setRollingPlayerId(null);
+        }, 420);
+      } else {
+        setDiceOwnerHoldId(null);
+        setRollingPlayerId(null);
+      }
     }, 300);
     animTimersRef.current.push(t);
   }
@@ -53,14 +89,24 @@ export default function PassPlayPage({ config, onExit }) {
   function triggerMove(tokenIndex) {
     if (match.status !== 'playing' || match.gameState.phase !== 'move') return;
     clearAnimTimers();
+    clearRollHoldTimer();
+    setDiceOwnerHoldId(null);
+    setRollingPlayerId(null);
 
     const { state: nextState, moveResult } = applyLocalMove(match, tokenIndex);
     setMatch(nextState);
 
-    const { playerId, fromStep, toStep, captured, reachedHome, gameFinished } = moveResult;
+    const { playerId, fromStep, toStep, path, captured, reachedHome, gameFinished } =
+      moveResult;
     const mover = nextState.players.find((p) => p.playerId === playerId);
+    const hopPath =
+      Array.isArray(path) && path.length > 0
+        ? path
+        : fromStep >= 0 && toStep > fromStep
+        ? Array.from({ length: toStep - fromStep }, (_, i) => fromStep + i + 1)
+        : [];
 
-    if (!mover || fromStep === -1 || toStep <= fromStep) {
+    if (!mover || fromStep === -1 || hopPath.length === 0) {
       if (fromStep === -1) {
         sfx.deploy();
         setHoppingKey(`${playerId}-${tokenIndex}`);
@@ -72,7 +118,6 @@ export default function PassPlayPage({ config, onExit }) {
       return;
     }
 
-    const stepsCount = toStep - fromStep;
     const baseTokensMap = {};
     for (const p of nextState.players) baseTokensMap[p.playerId] = [...p.tokens];
     baseTokensMap[playerId][tokenIndex] = fromStep;
@@ -91,23 +136,22 @@ export default function PassPlayPage({ config, onExit }) {
 
     setOverrideTokens(baseTokensMap);
 
-    for (let i = 1; i <= stepsCount; i++) {
+    hopPath.forEach((curStep, idx) => {
       const timer = setTimeout(() => {
-        const curStep = fromStep + i;
         setOverrideTokens((prev) =>
           prev
             ? {
                 ...prev,
-                [playerId]: prev[playerId].map((val, idx) =>
-                  idx === tokenIndex ? curStep : val
+                [playerId]: prev[playerId].map((val, tIdx) =>
+                  tIdx === tokenIndex ? curStep : val
                 ),
               }
             : null
         );
         setHoppingKey(`${playerId}-${tokenIndex}`);
-        sfx.hop(i - 1);
+        sfx.hop(idx);
 
-        if (i === stepsCount) {
+        if (idx === hopPath.length - 1) {
           const doneTimer = setTimeout(() => {
             setOverrideTokens(null);
             setHoppingKey(null);
@@ -134,14 +178,21 @@ export default function PassPlayPage({ config, onExit }) {
           }, 130);
           animTimersRef.current.push(doneTimer);
         }
-      }, i * 125);
+      }, (idx + 1) * 125);
       animTimersRef.current.push(timer);
-    }
+    });
   }
 
   // Bot automation
   useEffect(() => {
-    if (match.status !== 'playing' || !activePlayer?.isBot || rolling) return undefined;
+    if (
+      match.status !== 'playing' ||
+      !activePlayer?.isBot ||
+      rolling ||
+      diceOwnerHoldId
+    ) {
+      return undefined;
+    }
     const delay = match.gameState.phase === 'roll' ? 650 : 520;
     const t = setTimeout(() => {
       if (match.gameState.phase === 'roll') triggerRoll();
@@ -151,7 +202,7 @@ export default function PassPlayPage({ config, onExit }) {
       }
     }, delay);
     return () => clearTimeout(t);
-  }, [match, activePlayer?.isBot, rolling]);
+  }, [match, activePlayer?.isBot, rolling, diceOwnerHoldId]);
 
   // Single-legal-move convenience for human players
   useEffect(() => {
@@ -161,7 +212,8 @@ export default function PassPlayPage({ config, onExit }) {
       activePlayer.isBot ||
       match.gameState.phase !== 'move' ||
       match.legalMoves.length !== 1 ||
-      rolling
+      rolling ||
+      diceOwnerHoldId
     ) {
       autoMoveLockRef.current = null;
       return undefined;
@@ -171,7 +223,7 @@ export default function PassPlayPage({ config, onExit }) {
     autoMoveLockRef.current = key;
     const t = setTimeout(() => triggerMove(match.legalMoves[0]), 380);
     return () => clearTimeout(t);
-  }, [match, activePlayer, rolling]);
+  }, [match, activePlayer, rolling, diceOwnerHoldId]);
 
   // Spacebar shortcut
   useEffect(() => {
@@ -197,18 +249,25 @@ export default function PassPlayPage({ config, onExit }) {
   const playerByColor = (color) =>
     match.players.find((p) => p.color === color) || null;
 
+  const activeRulesList = [];
+  if (match.requireCaptureToHome) activeRulesList.push('Kill to Unlock Home');
+  if (match.fastStart) activeRulesList.push('Fast Start');
+  if (match.safePairs) activeRulesList.push('Pair Shield');
+
   const renderCornerPod = (color, align) => {
     const p = playerByColor(color);
     return (
       <PlayerCard
         player={p}
         align={align}
-        isCurrentTurn={p ? match.gameState.currentTurnPlayerId === p.playerId : false}
+        isCurrentTurn={p ? activeTurnPlayerId === p.playerId : false}
+        isDiceOwner={p ? displayDiceOwnerId === p.playerId : false}
         isMe={false}
         turnDeadline={null}
         turnSeconds={0}
+        requireCaptureToHome={Boolean(match.requireCaptureToHome)}
         diceValue={match.gameState.diceValue}
-        rolling={rolling}
+        rolling={Boolean(p && rolling && rollingPlayerId === p.playerId)}
         canRoll={p ? canHumanRoll && p.playerId === activePlayer?.playerId : false}
         onRoll={triggerRoll}
       />
@@ -220,7 +279,12 @@ export default function PassPlayPage({ config, onExit }) {
       <div className="room-topbar card royal-card">
         <div className="room-title-row">
           <h2>Pass &amp; Play</h2>
-          <span className="vis-badge public">📱 Local Device ({match.players.length} Players)</span>
+          <span className="vis-badge public">Local Device ({match.players.length} Players)</span>
+          {activeRulesList.map((rule) => (
+            <span key={rule} className="pill pill-gold">
+              {rule}
+            </span>
+          ))}
         </div>
         <button
           type="button"
@@ -244,7 +308,7 @@ export default function PassPlayPage({ config, onExit }) {
           <div className="board-wrapper">
             <LudoBoard
               players={displayPlayers}
-              currentTurnPlayerId={match.gameState.currentTurnPlayerId}
+              currentTurnPlayerId={activeTurnPlayerId}
               myPlayerId={activePlayer && !activePlayer.isBot ? activePlayer.playerId : null}
               phase={match.gameState.phase}
               legalMoves={match.legalMoves}
@@ -256,7 +320,6 @@ export default function PassPlayPage({ config, onExit }) {
             {match.status === 'finished' && (
               <div className="podium-overlay">
                 <div className="podium-card card royal-card">
-                  <div className="confetti-bar" aria-hidden="true">🎉 🏆 🎲 🏆 🎉</div>
                   <div className="badge badge-gold">Match Complete</div>
                   <h2>
                     {match.players.find((p) => p.finishedRank === 1)?.name || 'Winner'} Wins!
@@ -267,7 +330,7 @@ export default function PassPlayPage({ config, onExit }) {
                       .map((p) => (
                         <div key={p.playerId} className="podium-row">
                           <span className="podium-rank">
-                            {p.finishedRank === 1 ? '👑 1st' : p.finishedRank === 2 ? '🥈 2nd' : p.finishedRank === 3 ? '🥉 3rd' : `#${p.finishedRank}`}
+                            {p.finishedRank === 1 ? '1st' : p.finishedRank === 2 ? '2nd' : p.finishedRank === 3 ? '3rd' : `#${p.finishedRank}`}
                           </span>
                           <span className="seat-swatch" style={{ background: COLOR_THEMES[p.color].hex }} />
                           <strong>{p.name}</strong>
@@ -280,7 +343,7 @@ export default function PassPlayPage({ config, onExit }) {
                       className="btn btn-gold"
                       onClick={() => {
                         sfx.uiClick();
-                        setMatch(createLocalMatch(config.seats));
+                        setMatch(createLocalMatch(config.seats, config.options));
                       }}
                     >
                       Play Again
@@ -305,18 +368,10 @@ export default function PassPlayPage({ config, onExit }) {
             <div className="spotlight-label">
               {activePlayer
                 ? match.gameState.phase === 'roll'
-                  ? `${activePlayer.name}'s Turn — Roll!`
-                  : `${activePlayer.name} — Tap a Pawn!`
+                  ? `${activePlayer.name}'s Turn — Tap Dice Beside Name!`
+                  : `${activePlayer.name} — Tap a Glowing Pawn!`
                 : 'Match Complete'}
             </div>
-
-            <Dice
-              value={match.gameState.diceValue}
-              rolling={rolling}
-              canRoll={canHumanRoll}
-              activeColor={activePlayer?.color}
-              onRoll={triggerRoll}
-            />
 
             <div className="action-feed">
               <span

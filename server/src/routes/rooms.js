@@ -11,12 +11,25 @@ export function createRoomsRouter(roomManager) {
   // Create a public or private room
   router.post('/', (req, res) => {
     try {
-      const { name, isPrivate, maxPlayers, turnSeconds, hostId, hostName } = req.body || {};
+      const {
+        name,
+        isPrivate,
+        maxPlayers,
+        turnSeconds,
+        requireCaptureToHome,
+        fastStart,
+        safePairs,
+        hostId,
+        hostName,
+      } = req.body || {};
       const room = roomManager.createRoom({
         name,
         isPrivate: Boolean(isPrivate),
         maxPlayers,
         turnSeconds,
+        requireCaptureToHome: Boolean(requireCaptureToHome),
+        fastStart: Boolean(fastStart),
+        safePairs: Boolean(safePairs),
         hostId,
         hostName,
       });
@@ -45,6 +58,9 @@ export function createRoomsRouter(roomManager) {
           isPrivate: room.isPrivate,
           maxPlayers: room.maxPlayers,
           turnSeconds: room.turnSeconds,
+          requireCaptureToHome: Boolean(room.requireCaptureToHome),
+          fastStart: Boolean(room.fastStart),
+          safePairs: Boolean(room.safePairs),
           status: room.status,
           playerCount: room.players.length,
           players: room.players.map((p) => ({

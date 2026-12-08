@@ -2,7 +2,8 @@ export const COLORS = ['red', 'green', 'yellow', 'blue'];
 
 export const TRACK_LENGTH = 52;
 export const HOME_COLUMN_LENGTH = 5;
-export const HOME_STEP = 56; // -1 = yard, 0..50 = outer track, 51..55 = home lane, 56 = goal
+export const HOME_LANE_START = 100; // 100..104 = colored home lane
+export const HOME_STEP = 105; // -1 = yard, 0..51 = outer track, 100..104 = home lane, 105 = goal
 
 export const START_OFFSET = {
   red: 0,

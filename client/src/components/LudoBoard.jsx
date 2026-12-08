@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   COLOR_THEMES,
   HOME_LANE_COORDS,
+  HOME_STEP,
   OUTER_TRACK_COORDS,
   STAR_TRACK_INDICES,
   getClusterOffset,
@@ -276,7 +277,7 @@ export default function LudoBoard({
                   aria-label={`${t.color} token ${t.tokenIndex + 1}`}
                   className={`board-token ${t.isLegal ? 'is-legal' : ''} ${
                     t.isHopping ? 'is-hopping' : ''
-                  } ${t.step === 56 ? 'is-home' : ''}`}
+                  } ${t.step === HOME_STEP ? 'is-home' : ''}`}
                   style={{
                     left: `${t.leftPct}%`,
                     top: `${t.topPct}%`,

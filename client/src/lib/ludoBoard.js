@@ -97,17 +97,20 @@ export const YARD_TOKEN_COORDS = {
   ],
 };
 
+export const HOME_LANE_START = 100;
+export const HOME_STEP = 105;
+
 export function getTokenBoardPosition(color, tokenIndex, step) {
   if (step === -1) {
     const [r, c] = YARD_TOKEN_COORDS[color][tokenIndex];
     return { row: r, col: c, cellKey: `yard-${color}-${tokenIndex}` };
   }
-  if (step >= 0 && step <= 50) {
+  if (step >= 0 && step <= 51) {
     const globalIdx = (START_OFFSET[color] + step) % 52;
     const [r, c] = OUTER_TRACK_COORDS[globalIdx];
     return { row: r, col: c, cellKey: `track-${globalIdx}` };
   }
-  const laneIdx = Math.min(5, Math.max(0, step - 51));
+  const laneIdx = Math.min(5, Math.max(0, step - HOME_LANE_START));
   const [r, c] = HOME_LANE_COORDS[color][laneIdx];
   return { row: r, col: c, cellKey: `home-${color}-${laneIdx}` };
 }

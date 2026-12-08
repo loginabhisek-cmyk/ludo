@@ -76,6 +76,9 @@ export class RoomManager {
       isPrivate: Boolean(doc.isPrivate),
       maxPlayers: doc.maxPlayers || 4,
       turnSeconds: doc.turnSeconds ?? 25,
+      requireCaptureToHome: Boolean(doc.requireCaptureToHome),
+      fastStart: Boolean(doc.fastStart),
+      safePairs: Boolean(doc.safePairs),
       status: doc.status || 'waiting',
       hostId: doc.hostId,
       players: (doc.players || []).map((p) => ({
@@ -87,6 +90,7 @@ export class RoomManager {
         ready: Boolean(p.ready),
         connected: Boolean(p.connected),
         tokens: Array.isArray(p.tokens) ? [...p.tokens] : [-1, -1, -1, -1],
+        hasCaptured: Boolean(p.hasCaptured),
         finishedRank: p.finishedRank ?? null,
       })),
       gameState: {
@@ -149,6 +153,9 @@ export class RoomManager {
       name: room.name,
       maxPlayers: room.maxPlayers,
       turnSeconds: room.turnSeconds,
+      requireCaptureToHome: Boolean(room.requireCaptureToHome),
+      fastStart: Boolean(room.fastStart),
+      safePairs: Boolean(room.safePairs),
       status: room.status,
       playerCount: room.players.length,
       players: room.players.map((p) => ({
@@ -170,7 +177,7 @@ export class RoomManager {
       room.gameState.phase === 'move' &&
       activePlayer &&
       room.gameState.diceValue
-        ? getValidTokenIndices(activePlayer, room.gameState.diceValue)
+        ? getValidTokenIndices(activePlayer, room.gameState.diceValue, room)
         : [];
 
     return {
@@ -213,6 +220,9 @@ export class RoomManager {
     isPrivate = false,
     maxPlayers = 4,
     turnSeconds = 25,
+    requireCaptureToHome = false,
+    fastStart = false,
+    safePairs = false,
     hostId,
     hostName,
   }) {
@@ -234,6 +244,9 @@ export class RoomManager {
       isPrivate: Boolean(isPrivate),
       maxPlayers: validMax,
       turnSeconds: validTurn,
+      requireCaptureToHome: Boolean(requireCaptureToHome),
+      fastStart: Boolean(fastStart),
+      safePairs: Boolean(safePairs),
       status: 'waiting',
       hostId: cleanHostId,
       players: [
@@ -246,6 +259,7 @@ export class RoomManager {
           ready: true,
           connected: true,
           tokens: [-1, -1, -1, -1],
+          hasCaptured: false,
           finishedRank: null,
         },
       ],
@@ -309,6 +323,7 @@ export class RoomManager {
       ready: false,
       connected: true,
       tokens: [-1, -1, -1, -1],
+      hasCaptured: false,
       finishedRank: null,
     });
     room.gameState.lastAction = `${cleanName} joined the table.`;
@@ -372,6 +387,7 @@ export class RoomManager {
       ready: true,
       connected: true,
       tokens: [-1, -1, -1, -1],
+      hasCaptured: false,
       finishedRank: null,
     });
     room.gameState.lastAction = `Bot #${botNum} added to seat (${color}).`;
@@ -492,6 +508,7 @@ export class RoomManager {
     room.players = room.players.map((p) => ({
       ...p,
       tokens: [-1, -1, -1, -1],
+      hasCaptured: false,
       finishedRank: null,
       ready: p.isHost || p.isBot,
     }));
